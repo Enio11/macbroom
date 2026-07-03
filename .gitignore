@@ -1,0 +1,9 @@
+## Swift / SwiftPM
+.build/
+.swiftpm/
+*.xcodeproj
+DerivedData/
+.DS_Store
+
+## macbroom runtime data (never commit user backups/journal)
+.macbroom/
