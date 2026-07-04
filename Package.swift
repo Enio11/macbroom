@@ -15,8 +15,12 @@ import Foundation
 // SwiftPM may evaluate this manifest in a sandbox that blocks subprocesses,
 // which would silently drop the rpath and break `swift test`. On hosts where
 // these directories don't exist, the extra rpaths are harmless no-ops.
-let developerDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"]
-    ?? "/Library/Developer/CommandLineTools"
+// Treat an unset OR empty DEVELOPER_DIR as "use the default CLT location" —
+// some shells export it as an empty string, which must not defeat the fallback.
+let envDeveloperDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"]
+let developerDir = (envDeveloperDir?.isEmpty == false)
+    ? envDeveloperDir!
+    : "/Library/Developer/CommandLineTools"
 let testTargetRPathFlags: [String] = [
     "\(developerDir)/Library/Developer/Frameworks",
     "\(developerDir)/Library/Developer/usr/lib",
