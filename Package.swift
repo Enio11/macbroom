@@ -26,6 +26,18 @@ let testTargetRPathFlags: [String] = [
     "\(developerDir)/Library/Developer/usr/lib",
 ].flatMap { ["-Xlinker", "-rpath", "-Xlinker", $0] }
 
+// On this CLT-only toolchain, SwiftPM's automatic discovery of the Swift Testing
+// macro plugin (libTestingMacros) is flaky — builds intermittently fail with
+// "plugin for module 'TestingMacros' not found" because the compiler is invoked
+// without `-load-resolved-plugin ...libTestingMacros`. Force-loading the plugin
+// explicitly makes `swift test` deterministic. Guarded on existence so it's a
+// no-op on hosts (full Xcode / other toolchains) where the plugin lives
+// elsewhere and auto-discovery already works. Test target only.
+let testingMacroPlugin = "\(developerDir)/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib"
+let testTargetMacroFlags: [String] = FileManager.default.fileExists(atPath: testingMacroPlugin)
+    ? ["-load-plugin-library", testingMacroPlugin]
+    : []
+
 let package = Package(
     name: "macbroom",
     platforms: [.macOS(.v13)],
@@ -48,6 +60,7 @@ let package = Package(
         .testTarget(
             name: "MacBroomKitTests",
             dependencies: ["MacBroomKit"],
+            swiftSettings: [.unsafeFlags(testTargetMacroFlags)],
             linkerSettings: [.unsafeFlags(testTargetRPathFlags)]
         ),
     ]
