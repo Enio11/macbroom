@@ -22,13 +22,22 @@ public final class SafetyKit {
     public func apply(_ actions: [Action], runID: String, timestamp: String) throws -> JournalRun {
         let backup = BackupStore(runID: runID, dataDirectory: ctx.dataDirectory)
         var entries: [JournalEntry] = []
-        for action in actions {
-            let outcome = try action.apply(ctx, backup: backup)
-            entries.append(JournalEntry(
-                actionID: outcome.actionID,
-                summary: outcome.summary,
-                revert: outcome.revert
-            ))
+        do {
+            for action in actions {
+                let outcome = try action.apply(ctx, backup: backup)
+                entries.append(JournalEntry(
+                    actionID: outcome.actionID,
+                    summary: outcome.summary,
+                    revert: outcome.revert
+                ))
+            }
+        } catch {
+            // An action failed mid-run. Actions that already completed have
+            // deleted files and written backups; persist their entries so the
+            // partial run is still undoable, then surface the original error.
+            let partial = JournalRun(runID: runID, timestamp: timestamp, entries: entries)
+            try? journal.write(partial)
+            throw error
         }
         let run = JournalRun(runID: runID, timestamp: timestamp, entries: entries)
         try journal.write(run)
