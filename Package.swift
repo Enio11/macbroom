@@ -4,29 +4,23 @@ import Foundation
 
 // Swift Testing's bundled framework (Testing.framework) is not on the default
 // runtime search path on hosts that have only the Command Line Tools (no full
-// Xcode). Derive the active developer directory from `xcode-select -p` and add
-// rpaths so `swift test` can load it at runtime. This is scoped to the test
-// target ONLY — the shipped `macbroom` binary and the MacBroomKit library carry
-// no such flag. On hosts where these directories don't exist (e.g. full Xcode /
-// CI), the extra rpaths are harmless no-ops.
-func testTargetRPathFlags() -> [String] {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
-    process.arguments = ["-p"]
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    process.standardError = Pipe()
-    guard (try? process.run()) != nil else { return [] }
-    process.waitUntilExit()
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    guard let dir = String(data: data, encoding: .utf8)?
-        .trimmingCharacters(in: .whitespacesAndNewlines), !dir.isEmpty else { return [] }
-    let searchPaths = [
-        "\(dir)/Library/Developer/Frameworks",
-        "\(dir)/Library/Developer/usr/lib",
-    ]
-    return searchPaths.flatMap { ["-Xlinker", "-rpath", "-Xlinker", $0] }
-}
+// Xcode). Add rpaths to the toolchain's Frameworks/lib dirs so `swift test` can
+// load it — WITHOUT this, the build fails with "plugin for module
+// 'TestingMacros' not found". Scoped to the test target ONLY: the shipped
+// `macbroom` binary and the MacBroomKit library carry no such flag.
+//
+// The developer dir is read from the DEVELOPER_DIR environment variable when
+// set (CI / full Xcode), falling back to the standard fixed Command Line Tools
+// location. We read an env var rather than spawning `xcode-select` because
+// SwiftPM may evaluate this manifest in a sandbox that blocks subprocesses,
+// which would silently drop the rpath and break `swift test`. On hosts where
+// these directories don't exist, the extra rpaths are harmless no-ops.
+let developerDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"]
+    ?? "/Library/Developer/CommandLineTools"
+let testTargetRPathFlags: [String] = [
+    "\(developerDir)/Library/Developer/Frameworks",
+    "\(developerDir)/Library/Developer/usr/lib",
+].flatMap { ["-Xlinker", "-rpath", "-Xlinker", $0] }
 
 let package = Package(
     name: "macbroom",
@@ -50,7 +44,7 @@ let package = Package(
         .testTarget(
             name: "MacBroomKitTests",
             dependencies: ["MacBroomKit"],
-            linkerSettings: [.unsafeFlags(testTargetRPathFlags())]
+            linkerSettings: [.unsafeFlags(testTargetRPathFlags)]
         ),
     ]
 )
