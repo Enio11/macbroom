@@ -6,7 +6,7 @@
 
 **Architecture:** A pure Swift library `MacBroomKit` holds all logic behind an `Action` protocol; `SafetyKit` orchestrates a preview → backup → apply → journal flow; `Journal` and `BackupStore` persist to an injectable data directory so undo works across sessions and tests run in a sandbox. A thin `macbroom` executable is the only UI. This plan implements exactly one strategy (`delete-paths`) end to end; later plans add more strategies and diagnostics on the same seams.
 
-**Tech Stack:** Swift 5.9+, Swift Package Manager, XCTest, [swift-argument-parser](https://github.com/apple/swift-argument-parser) (CLI), [Yams](https://github.com/jpsim/Yams) (YAML).
+**Tech Stack:** Swift 6+ toolchain, Swift Package Manager, [Swift Testing](https://developer.apple.com/documentation/testing) (`import Testing` — works with Command Line Tools, no full Xcode needed), [swift-argument-parser](https://github.com/apple/swift-argument-parser) (CLI), [Yams](https://github.com/jpsim/Yams) (YAML).
 
 ## Global Constraints
 
@@ -16,6 +16,7 @@
 - **Safety is mandatory:** No code path may delete or mutate a file without first writing a backup and a journal entry. Actions expose `preview` (read-only) and `apply`; undo is driven centrally from the journal, never from a live object.
 - **Determinism in the Kit:** `MacBroomKit` never calls `Date()` or generates UUIDs internally. The caller (CLI) passes `runID: String` and `timestamp: String`. This keeps the Kit fully testable.
 - **Data directory:** runtime data lives under `Context.dataDirectory` (production default `~/.macbroom`), always injected — never hard-coded — so tests use a temp dir.
+- **Test framework:** Use **Swift Testing** (`import Testing`, `@Test`, `#expect`, `#require`, `Issue.record`), NOT XCTest — this machine has only Command Line Tools, where `XCTest.framework` is absent. Test suites are plain `struct`s with `@Test` methods. `Package.swift` needs no test-framework declaration; SwiftPM auto-detects Swift Testing.
 
 ---
 
@@ -36,12 +37,12 @@
 `Tests/MacBroomKitTests/SmokeTests.swift`:
 
 ```swift
-import XCTest
+import Testing
 @testable import MacBroomKit
 
-final class SmokeTests: XCTestCase {
-    func testVersionIsReported() {
-        XCTAssertEqual(MacBroomKit.version(), "0.1.0")
+struct SmokeTests {
+    @Test func versionIsReported() {
+        #expect(MacBroomKit.version() == "0.1.0")
     }
 }
 ```
@@ -138,19 +139,20 @@ git commit -m "feat: scaffold SwiftPM package with MacBroomKit, CLI, tests"
 `Tests/MacBroomKitTests/CoreTypesTests.swift`:
 
 ```swift
-import XCTest
+import Testing
+import Foundation
 @testable import MacBroomKit
 
-final class CoreTypesTests: XCTestCase {
-    func testLocalizedTextPicksLanguage() {
+struct CoreTypesTests {
+    @Test func localizedTextPicksLanguage() {
         let t = LocalizedText(en: "Clear caches", pt: "Limpar caches")
-        XCTAssertEqual(t.value(for: .en), "Clear caches")
-        XCTAssertEqual(t.value(for: .pt), "Limpar caches")
+        #expect(t.value(for: .en) == "Clear caches")
+        #expect(t.value(for: .pt) == "Limpar caches")
     }
 
-    func testRiskLevelDecodesFromString() throws {
+    @Test func riskLevelDecodesFromString() throws {
         let decoded = try JSONDecoder().decode(RiskLevel.self, from: Data("\"standard\"".utf8))
-        XCTAssertEqual(decoded, .standard)
+        #expect(decoded == .standard)
     }
 }
 ```
@@ -258,11 +260,12 @@ git commit -m "feat: add core value types (Language, LocalizedText, RiskLevel, C
 `Tests/MacBroomKitTests/JournalModelsTests.swift`:
 
 ```swift
-import XCTest
+import Testing
+import Foundation
 @testable import MacBroomKit
 
-final class JournalModelsTests: XCTestCase {
-    func testJournalRunCodableRoundTrip() throws {
+struct JournalModelsTests {
+    @Test func journalRunCodableRoundTrip() throws {
         let run = JournalRun(
             runID: "run-1",
             timestamp: "2026-07-03T10:00:00Z",
@@ -279,13 +282,14 @@ final class JournalModelsTests: XCTestCase {
         )
         let data = try JSONEncoder().encode(run)
         let decoded = try JSONDecoder().decode(JournalRun.self, from: data)
-        XCTAssertEqual(decoded, run)
+        #expect(decoded == run)
     }
 
-    func testIrreversibleRevertPlanRoundTrips() throws {
+    @Test func irreversibleRevertPlanRoundTrips() throws {
         let plan = RevertPlan.irreversible
         let data = try JSONEncoder().encode(plan)
-        XCTAssertEqual(try JSONDecoder().decode(RevertPlan.self, from: data), .irreversible)
+        let decoded = try JSONDecoder().decode(RevertPlan.self, from: data)
+        #expect(decoded == .irreversible)
     }
 }
 ```
@@ -411,33 +415,38 @@ final class TempDir {
 `Tests/MacBroomKitTests/JournalTests.swift`:
 
 ```swift
-import XCTest
+import Testing
+import Foundation
 @testable import MacBroomKit
 
-final class JournalTests: XCTestCase {
-    func testWriteThenReadRoundTrips() throws {
+struct JournalTests {
+    @Test func writeThenReadRoundTrips() throws {
         let tmp = TempDir()
         let journal = Journal(directory: tmp.url)
         let run = JournalRun(runID: "run-1", timestamp: "2026-07-03T10:00:00Z", entries: [])
 
         try journal.write(run)
 
-        XCTAssertEqual(try journal.read(runID: "run-1"), run)
+        let readBack = try journal.read(runID: "run-1")
+        #expect(readBack == run)
     }
 
-    func testRunIDsAreSortedAndLastReturnsNewest() throws {
+    @Test func runIDsAreSortedAndLastReturnsNewest() throws {
         let tmp = TempDir()
         let journal = Journal(directory: tmp.url)
         try journal.write(JournalRun(runID: "run-a", timestamp: "2026-07-03T10:00:00Z", entries: []))
         try journal.write(JournalRun(runID: "run-b", timestamp: "2026-07-03T11:00:00Z", entries: []))
 
-        XCTAssertEqual(try journal.runIDs(), ["run-a", "run-b"])
-        XCTAssertEqual(try journal.last()?.runID, "run-b")
+        let ids = try journal.runIDs()
+        #expect(ids == ["run-a", "run-b"])
+        let last = try journal.last()
+        #expect(last?.runID == "run-b")
     }
 
-    func testLastReturnsNilWhenEmpty() throws {
+    @Test func lastReturnsNilWhenEmpty() throws {
         let tmp = TempDir()
-        XCTAssertNil(try Journal(directory: tmp.url).last())
+        let last = try Journal(directory: tmp.url).last()
+        #expect(last == nil)
     }
 }
 ```
@@ -528,11 +537,12 @@ git commit -m "feat: add on-disk Journal persistence with sorted run listing"
 `Tests/MacBroomKitTests/BackupStoreTests.swift`:
 
 ```swift
-import XCTest
+import Testing
+import Foundation
 @testable import MacBroomKit
 
-final class BackupStoreTests: XCTestCase {
-    func testBackUpCopiesFileByteForByte() throws {
+struct BackupStoreTests {
+    @Test func backUpCopiesFileByteForByte() throws {
         let tmp = TempDir()
         let original = tmp.url.appendingPathComponent("note.txt")
         let contents = Data("hello macbroom".utf8)
@@ -542,11 +552,12 @@ final class BackupStoreTests: XCTestCase {
         let mapping = try store.backUp(fileAt: original)
 
         let backedUp = store.backupRoot.appendingPathComponent(mapping.backupRelativePath)
-        XCTAssertEqual(try Data(contentsOf: backedUp), contents)
-        XCTAssertEqual(mapping.originalPath, original.path)
+        let restored = try Data(contentsOf: backedUp)
+        #expect(restored == contents)
+        #expect(mapping.originalPath == original.path)
     }
 
-    func testBackUpGivesUniqueRelativePathsForSameName() throws {
+    @Test func backUpGivesUniqueRelativePathsForSameName() throws {
         let tmp = TempDir()
         let dirA = tmp.url.appendingPathComponent("a", isDirectory: true)
         let dirB = tmp.url.appendingPathComponent("b", isDirectory: true)
@@ -559,7 +570,7 @@ final class BackupStoreTests: XCTestCase {
         let mA = try store.backUp(fileAt: fileA)
         let mB = try store.backUp(fileAt: fileB)
 
-        XCTAssertNotEqual(mA.backupRelativePath, mB.backupRelativePath)
+        #expect(mA.backupRelativePath != mB.backupRelativePath)
     }
 }
 ```
@@ -636,15 +647,16 @@ git commit -m "feat: add BackupStore with unique-path, recursive backups"
 `Tests/MacBroomKitTests/PathResolverTests.swift`:
 
 ```swift
-import XCTest
+import Testing
+import Foundation
 @testable import MacBroomKit
 
-final class PathResolverTests: XCTestCase {
+struct PathResolverTests {
     private func ctx(home: URL) -> Context {
         Context(homeDirectory: home, dataDirectory: home, language: .en)
     }
 
-    func testTrailingStarListsDirectoryChildren() throws {
+    @Test func trailingStarListsDirectoryChildren() throws {
         let tmp = TempDir()
         let cache = tmp.url.appendingPathComponent("Library/Caches", isDirectory: true)
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
@@ -653,17 +665,17 @@ final class PathResolverTests: XCTestCase {
 
         let resolved = PathResolver.resolve("~/Library/Caches/*", in: ctx(home: tmp.url))
 
-        XCTAssertEqual(Set(resolved.map(\.lastPathComponent)), ["one.tmp", "two.tmp"])
+        #expect(Set(resolved.map(\.lastPathComponent)) == ["one.tmp", "two.tmp"])
     }
 
-    func testExactPathReturnsItOnlyIfItExists() throws {
+    @Test func exactPathReturnsItOnlyIfItExists() throws {
         let tmp = TempDir()
         let present = tmp.url.appendingPathComponent("here.txt")
         try Data("z".utf8).write(to: present)
 
         let c = ctx(home: tmp.url)
-        XCTAssertEqual(PathResolver.resolve("~/here.txt", in: c), [present])
-        XCTAssertEqual(PathResolver.resolve("~/missing.txt", in: c), [])
+        #expect(PathResolver.resolve("~/here.txt", in: c) == [present])
+        #expect(PathResolver.resolve("~/missing.txt", in: c) == [])
     }
 }
 ```
@@ -743,10 +755,11 @@ git commit -m "feat: add PathResolver with tilde and single-level glob support"
 `Tests/MacBroomKitTests/DeletePathsActionTests.swift`:
 
 ```swift
-import XCTest
+import Testing
+import Foundation
 @testable import MacBroomKit
 
-final class DeletePathsActionTests: XCTestCase {
+struct DeletePathsActionTests {
     private func makeAction(globs: [String]) -> DeletePathsAction {
         DeletePathsAction(
             id: "clear-user-caches",
@@ -757,7 +770,7 @@ final class DeletePathsActionTests: XCTestCase {
         )
     }
 
-    func testPreviewListsMatchesAndTouchesNothing() throws {
+    @Test func previewListsMatchesAndTouchesNothing() throws {
         let tmp = TempDir()
         let cache = tmp.url.appendingPathComponent("Library/Caches", isDirectory: true)
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
@@ -766,15 +779,15 @@ final class DeletePathsActionTests: XCTestCase {
 
         let preview = try makeAction(globs: ["~/Library/Caches/*"]).preview(ctx)
 
-        XCTAssertEqual(preview.actionID, "clear-user-caches")
-        XCTAssertEqual(preview.affectedPaths.map(\.lastPathComponent), ["a.tmp"])
-        XCTAssertEqual(preview.estimatedBytes, 4)
-        XCTAssertTrue(preview.reversible)
+        #expect(preview.actionID == "clear-user-caches")
+        #expect(preview.affectedPaths.map(\.lastPathComponent) == ["a.tmp"])
+        #expect(preview.estimatedBytes == 4)
+        #expect(preview.reversible)
         // Nothing deleted by preview:
-        XCTAssertTrue(FileManager.default.fileExists(atPath: cache.appendingPathComponent("a.tmp").path))
+        #expect(FileManager.default.fileExists(atPath: cache.appendingPathComponent("a.tmp").path))
     }
 
-    func testApplyBacksUpThenDeletesAndReturnsRevertPlan() throws {
+    @Test func applyBacksUpThenDeletesAndReturnsRevertPlan() throws {
         let tmp = TempDir()
         let cache = tmp.url.appendingPathComponent("Library/Caches", isDirectory: true)
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
@@ -785,13 +798,14 @@ final class DeletePathsActionTests: XCTestCase {
 
         let outcome = try makeAction(globs: ["~/Library/Caches/*"]).apply(ctx, backup: backup)
 
-        XCTAssertFalse(FileManager.default.fileExists(atPath: victim.path), "file should be deleted")
+        #expect(!FileManager.default.fileExists(atPath: victim.path), "file should be deleted")
         guard case let .restoreFromBackup(backupID, files) = outcome.revert else {
-            return XCTFail("expected restoreFromBackup")
+            Issue.record("expected restoreFromBackup")
+            return
         }
-        XCTAssertEqual(backupID, "run-1")
-        XCTAssertEqual(files.count, 1)
-        XCTAssertEqual(files.first?.originalPath, victim.path)
+        #expect(backupID == "run-1")
+        #expect(files.count == 1)
+        #expect(files.first?.originalPath == victim.path)
     }
 }
 ```
@@ -944,21 +958,11 @@ git commit -m "feat: add Action protocol and DeletePathsAction with backup-befor
 `Tests/MacBroomKitTests/SafetyKitTests.swift`:
 
 ```swift
-import XCTest
+import Testing
+import Foundation
 @testable import MacBroomKit
 
-final class SafetyKitTests: XCTestCase {
-    private func seededCtx() throws -> (Context, URL) {
-        let tmp = TempDir()
-        // keep a strong ref so it isn't cleaned mid-test
-        objc_setAssociatedObject(self, "\(UUID())", tmp, .OBJC_ASSOCIATION_RETAIN)
-        let cache = tmp.url.appendingPathComponent("Library/Caches", isDirectory: true)
-        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
-        try Data("payload".utf8).write(to: cache.appendingPathComponent("a.tmp"))
-        let ctx = Context(homeDirectory: tmp.url, dataDirectory: tmp.url, language: .en)
-        return (ctx, cache.appendingPathComponent("a.tmp"))
-    }
-
+struct SafetyKitTests {
     private func action() -> DeletePathsAction {
         DeletePathsAction(
             id: "clear-user-caches",
@@ -969,38 +973,55 @@ final class SafetyKitTests: XCTestCase {
         )
     }
 
-    func testApplyDeletesAndWritesJournal() throws {
-        let (ctx, victim) = try seededCtx()
-        let kit = SafetyKit(ctx: ctx, journal: Journal(directory: ctx.dataDirectory.appendingPathComponent("journal")))
-
-        let run = try kit.apply([action()], runID: "run-1", timestamp: "2026-07-03T10:00:00Z")
-
-        XCTAssertFalse(FileManager.default.fileExists(atPath: victim.path))
-        XCTAssertEqual(run.entries.count, 1)
-        XCTAssertEqual(run.entries.first?.actionID, "clear-user-caches")
+    /// Seeds a cache file inside `tmp`. Caller MUST keep `tmp` alive for the
+    /// whole test (TempDir deletes its directory on deinit).
+    private func seed(_ tmp: TempDir) throws -> (Context, URL) {
+        let cache = tmp.url.appendingPathComponent("Library/Caches", isDirectory: true)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let victim = cache.appendingPathComponent("a.tmp")
+        try Data("payload".utf8).write(to: victim)
+        let ctx = Context(homeDirectory: tmp.url, dataDirectory: tmp.url, language: .en)
+        return (ctx, victim)
     }
 
-    func testUndoRestoresFilesByteForByte() throws {
-        let (ctx, victim) = try seededCtx()
+    private func kit(_ ctx: Context) -> SafetyKit {
+        SafetyKit(ctx: ctx, journal: Journal(directory: ctx.dataDirectory.appendingPathComponent("journal")))
+    }
+
+    @Test func applyDeletesAndWritesJournal() throws {
+        let tmp = TempDir()
+        let (ctx, victim) = try seed(tmp)
+
+        let run = try kit(ctx).apply([action()], runID: "run-1", timestamp: "2026-07-03T10:00:00Z")
+
+        #expect(!FileManager.default.fileExists(atPath: victim.path))
+        #expect(run.entries.count == 1)
+        #expect(run.entries.first?.actionID == "clear-user-caches")
+    }
+
+    @Test func undoRestoresFilesByteForByte() throws {
+        let tmp = TempDir()
+        let (ctx, victim) = try seed(tmp)
         let original = try Data(contentsOf: victim)
-        let kit = SafetyKit(ctx: ctx, journal: Journal(directory: ctx.dataDirectory.appendingPathComponent("journal")))
-        _ = try kit.apply([action()], runID: "run-1", timestamp: "2026-07-03T10:00:00Z")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: victim.path))
+        let k = kit(ctx)
+        _ = try k.apply([action()], runID: "run-1", timestamp: "2026-07-03T10:00:00Z")
+        #expect(!FileManager.default.fileExists(atPath: victim.path))
 
-        try kit.undo(runID: "run-1")
+        try k.undo(runID: "run-1")
 
-        XCTAssertTrue(FileManager.default.fileExists(atPath: victim.path))
-        XCTAssertEqual(try Data(contentsOf: victim), original)
+        #expect(FileManager.default.fileExists(atPath: victim.path))
+        let restored = try Data(contentsOf: victim)
+        #expect(restored == original)
     }
 
-    func testPreviewTouchesNothing() throws {
-        let (ctx, victim) = try seededCtx()
-        let kit = SafetyKit(ctx: ctx, journal: Journal(directory: ctx.dataDirectory.appendingPathComponent("journal")))
+    @Test func previewTouchesNothing() throws {
+        let tmp = TempDir()
+        let (ctx, victim) = try seed(tmp)
 
-        let results = try kit.preview([action()])
+        let results = try kit(ctx).preview([action()])
 
-        XCTAssertEqual(results.count, 1)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: victim.path))
+        #expect(results.count == 1)
+        #expect(FileManager.default.fileExists(atPath: victim.path))
     }
 }
 ```
@@ -1127,11 +1148,12 @@ git commit -m "feat: add SafetyKit orchestration with journal-driven cross-sessi
 `Tests/MacBroomKitTests/CatalogLoaderTests.swift`:
 
 ```swift
-import XCTest
+import Testing
+import Foundation
 @testable import MacBroomKit
 
-final class CatalogLoaderTests: XCTestCase {
-    func testLoadsDeletePathsAction() throws {
+struct CatalogLoaderTests {
+    @Test func loadsDeletePathsAction() throws {
         let yaml = """
         - id: clear-user-caches
           title: { en: "Clear caches", pt: "Limpar caches" }
@@ -1144,15 +1166,15 @@ final class CatalogLoaderTests: XCTestCase {
 
         let actions = try CatalogLoader.load(yaml: yaml)
 
-        XCTAssertEqual(actions.count, 1)
-        let action = try XCTUnwrap(actions.first as? DeletePathsAction)
-        XCTAssertEqual(action.id, "clear-user-caches")
-        XCTAssertEqual(action.risk, .standard)
-        XCTAssertEqual(action.title.value(for: .pt), "Limpar caches")
-        XCTAssertEqual(action.globs, ["~/Library/Caches/*"])
+        #expect(actions.count == 1)
+        let action = try #require(actions.first as? DeletePathsAction)
+        #expect(action.id == "clear-user-caches")
+        #expect(action.risk == .standard)
+        #expect(action.title.value(for: .pt) == "Limpar caches")
+        #expect(action.globs == ["~/Library/Caches/*"])
     }
 
-    func testUnknownStrategyThrows() {
+    @Test func unknownStrategyThrows() {
         let yaml = """
         - id: bad
           title: { en: "x", pt: "x" }
@@ -1160,11 +1182,8 @@ final class CatalogLoaderTests: XCTestCase {
           docs: { en: "x", pt: "x" }
           strategy: { type: teleport-files }
         """
-        XCTAssertThrowsError(try CatalogLoader.load(yaml: yaml)) { error in
-            guard case CatalogError.unknownStrategy(let name) = error else {
-                return XCTFail("expected unknownStrategy, got \(error)")
-            }
-            XCTAssertEqual(name, "teleport-files")
+        #expect(throws: CatalogError.unknownStrategy("teleport-files")) {
+            _ = try CatalogLoader.load(yaml: yaml)
         }
     }
 }
@@ -1286,15 +1305,16 @@ git commit -m "feat: add YAML catalog loader and starter cleanup catalog"
 `Tests/MacBroomKitTests/EnvironmentTests.swift`:
 
 ```swift
-import XCTest
+import Testing
+import Foundation
 @testable import MacBroomKit
 
-final class EnvironmentTests: XCTestCase {
-    func testProductionContextUsesDotMacbroomUnderHome() {
+struct EnvironmentTests {
+    @Test func productionContextUsesDotMacbroomUnderHome() {
         let ctx = Environment.productionContext(language: .en)
-        XCTAssertEqual(ctx.dataDirectory.lastPathComponent, ".macbroom")
-        XCTAssertTrue(ctx.dataDirectory.path.hasPrefix(ctx.homeDirectory.path))
-        XCTAssertEqual(ctx.language, .en)
+        #expect(ctx.dataDirectory.lastPathComponent == ".macbroom")
+        #expect(ctx.dataDirectory.path.hasPrefix(ctx.homeDirectory.path))
+        #expect(ctx.language == .en)
     }
 }
 ```
