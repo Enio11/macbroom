@@ -236,11 +236,10 @@ git commit -m "feat: add core value types (Language, LocalizedText, RiskLevel, C
 
 ---
 
-### Task 3: Journal & revert models + Action protocol
+### Task 3: Journal & revert models
 
 **Files:**
 - Create: `Sources/MacBroomKit/Model/JournalModels.swift`
-- Create: `Sources/MacBroomKit/Actions/Action.swift`
 - Test: `Tests/MacBroomKitTests/JournalModelsTests.swift`
 
 **Interfaces:**
@@ -251,9 +250,8 @@ git commit -m "feat: add core value types (Language, LocalizedText, RiskLevel, C
   - `struct ActionOutcome: Equatable { let actionID: String; let summary: String; let revert: RevertPlan }`
   - `struct JournalEntry: Codable, Equatable { let actionID: String; let summary: String; let revert: RevertPlan }`
   - `struct JournalRun: Codable, Equatable { let runID: String; let timestamp: String; let entries: [JournalEntry] }`
-  - `protocol Action { var id: String { get }; var risk: RiskLevel { get }; var reversible: Bool { get }; func preview(_ ctx: Context) throws -> PreviewResult; func apply(_ ctx: Context, backup: BackupStore) throws -> ActionOutcome }`
 
-  Note: undo is NOT on the protocol. It is driven from `RevertPlan` in the journal (see Task 8), so it works cross-session without reconstructing the original `Action`.
+  Note: the `Action` protocol is introduced in Task 7 — it references `BackupStore` (Task 5), so it must come after it. Undo is NOT on the protocol; it is driven from `RevertPlan` in the journal (see Task 8), so it works cross-session without reconstructing the original `Action`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -295,7 +293,7 @@ final class JournalModelsTests: XCTestCase {
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `swift test --filter JournalModelsTests`
-Expected: FAIL (types not found). `BackupStore` is referenced by the protocol but implemented in Task 5 — to keep this task compilable, add the forward declaration in Step 3.
+Expected: FAIL (types not found).
 
 - [ ] **Step 3: Write the implementation**
 
@@ -356,37 +354,18 @@ public struct JournalRun: Codable, Equatable {
 }
 ```
 
-`Sources/MacBroomKit/Actions/Action.swift`:
-
-```swift
-import Foundation
-
-public protocol Action {
-    var id: String { get }
-    var risk: RiskLevel { get }
-    var reversible: Bool { get }
-
-    /// Read-only: describes what apply WOULD do. Touches nothing.
-    func preview(_ ctx: Context) throws -> PreviewResult
-
-    /// Performs the change. MUST back up anything it mutates via `backup`
-    /// and return a RevertPlan describing how to undo it.
-    func apply(_ ctx: Context, backup: BackupStore) throws -> ActionOutcome
-}
-```
-
 `RevertPlan` uses Swift's synthesized `Codable` for enums with associated values (Swift 5.5+), so no custom coding is needed.
 
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `swift test --filter JournalModelsTests`
-Expected: PASS. (Build will still fail if `BackupStore` is undefined — if so, temporarily comment the `apply` line in the protocol, or implement Task 5 first. Recommended: proceed to Task 5, then return and run.)
+Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add Sources/MacBroomKit/Model/JournalModels.swift Sources/MacBroomKit/Actions/Action.swift Tests/MacBroomKitTests/JournalModelsTests.swift
-git commit -m "feat: add journal/revert models and the Action protocol"
+git add Sources/MacBroomKit/Model/JournalModels.swift Tests/MacBroomKitTests/JournalModelsTests.swift
+git commit -m "feat: add journal/revert models"
 ```
 
 ---
@@ -744,16 +723,18 @@ git commit -m "feat: add PathResolver with tilde and single-level glob support"
 
 ---
 
-### Task 7: DeletePathsAction
+### Task 7: Action protocol + DeletePathsAction
 
 **Files:**
+- Create: `Sources/MacBroomKit/Actions/Action.swift`
 - Create: `Sources/MacBroomKit/Actions/DeletePathsAction.swift`
 - Create: `Sources/MacBroomKit/Actions/FileSize.swift`
 - Test: `Tests/MacBroomKitTests/DeletePathsActionTests.swift`
 
 **Interfaces:**
-- Consumes: `Action`, `Context`, `BackupStore`, `PreviewResult`, `ActionOutcome`, `RevertPlan`, `PathResolver`, `RiskLevel`, `LocalizedText`.
+- Consumes: `Context`, `BackupStore`, `PreviewResult`, `ActionOutcome`, `RevertPlan`, `PathResolver`, `RiskLevel`, `LocalizedText`.
 - Produces:
+  - `protocol Action { var id: String { get }; var risk: RiskLevel { get }; var reversible: Bool { get }; func preview(_ ctx: Context) throws -> PreviewResult; func apply(_ ctx: Context, backup: BackupStore) throws -> ActionOutcome }` — defined here because it references `BackupStore` (Task 5). Undo is NOT on the protocol (journal-driven, see Task 8).
   - `struct DeletePathsAction: Action { let id: String; let title: LocalizedText; let docs: LocalizedText; let risk: RiskLevel; let globs: [String]; var reversible: Bool { true } }` implementing `preview` and `apply`.
   - `enum FileSize { static func totalBytes(of urls: [URL]) -> Int64 }` (recursive for directories).
 
@@ -820,7 +801,28 @@ final class DeletePathsActionTests: XCTestCase {
 Run: `swift test --filter DeletePathsActionTests`
 Expected: FAIL (cannot find `DeletePathsAction`).
 
-- [ ] **Step 3: Write the FileSize helper**
+- [ ] **Step 3: Write the Action protocol**
+
+`Sources/MacBroomKit/Actions/Action.swift`:
+
+```swift
+import Foundation
+
+public protocol Action {
+    var id: String { get }
+    var risk: RiskLevel { get }
+    var reversible: Bool { get }
+
+    /// Read-only: describes what apply WOULD do. Touches nothing.
+    func preview(_ ctx: Context) throws -> PreviewResult
+
+    /// Performs the change. MUST back up anything it mutates via `backup`
+    /// and return a RevertPlan describing how to undo it.
+    func apply(_ ctx: Context, backup: BackupStore) throws -> ActionOutcome
+}
+```
+
+- [ ] **Step 4: Write the FileSize helper**
 
 `Sources/MacBroomKit/Actions/FileSize.swift`:
 
@@ -855,7 +857,7 @@ public enum FileSize {
 }
 ```
 
-- [ ] **Step 4: Write the DeletePathsAction**
+- [ ] **Step 5: Write the DeletePathsAction**
 
 `Sources/MacBroomKit/Actions/DeletePathsAction.swift`:
 
@@ -911,16 +913,16 @@ public struct DeletePathsAction: Action {
 }
 ```
 
-- [ ] **Step 5: Run test to verify it passes**
+- [ ] **Step 6: Run test to verify it passes**
 
 Run: `swift test --filter DeletePathsActionTests`
 Expected: PASS (both tests).
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
-git add Sources/MacBroomKit/Actions/DeletePathsAction.swift Sources/MacBroomKit/Actions/FileSize.swift Tests/MacBroomKitTests/DeletePathsActionTests.swift
-git commit -m "feat: add DeletePathsAction with backup-before-delete and size preview"
+git add Sources/MacBroomKit/Actions/Action.swift Sources/MacBroomKit/Actions/DeletePathsAction.swift Sources/MacBroomKit/Actions/FileSize.swift Tests/MacBroomKitTests/DeletePathsActionTests.swift
+git commit -m "feat: add Action protocol and DeletePathsAction with backup-before-delete"
 ```
 
 ---
@@ -1486,7 +1488,7 @@ git commit -m "feat: wire CLI (list/preview/apply/undo) onto MacBroomKit"
 
 **Spec coverage (this plan is Foundation only; later plans noted):**
 - Layered architecture (Kit vs CLI) → Tasks 1–10 keep all logic in `MacBroomKit`; CLI is thin. ✅
-- `Action` protocol + DeclarativeAction → Tasks 3, 7. ✅
+- `Action` protocol + DeclarativeAction → Task 7 (protocol defined there so it can reference `BackupStore`). ✅
 - Closed-strategy catalog (no arbitrary shell) → Task 9 (`unknownStrategy` throws). ✅
 - Safety net: dry-run + backup + journal + undo → Tasks 4, 5, 8, 10. ✅
 - Cross-session undo from journal → Task 8 (journal-driven, no live Action needed). ✅
