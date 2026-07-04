@@ -1,0 +1,9 @@
+- id: clear-user-caches
+  title: { en: "Clear user caches", pt: "Limpar caches do usuário" }
+  risk: standard
+  docs:
+    en: "Removes the contents of ~/Library/Caches. Apps rebuild these on next launch; frees disk space and can resolve freezes caused by corrupt caches."
+    pt: "Remove o conteúdo de ~/Library/Caches. Os apps recriam no próximo uso; libera espaço em disco e pode resolver travamentos causados por cache corrompido."
+  strategy:
+    type: delete-paths
+    paths: [ "~/Library/Caches/*" ]
