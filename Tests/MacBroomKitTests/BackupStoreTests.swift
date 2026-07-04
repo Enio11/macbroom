@@ -33,4 +33,32 @@ struct BackupStoreTests {
 
         #expect(mA.backupRelativePath != mB.backupRelativePath)
     }
+
+    @Test func backUpLeavesOriginalInPlace() throws {
+        let tmp = TempDir()
+        let original = tmp.url.appendingPathComponent("keep.txt")
+        try Data("stay".utf8).write(to: original)
+        let store = BackupStore(runID: "run-1", dataDirectory: tmp.url)
+
+        _ = try store.backUp(fileAt: original)
+
+        #expect(FileManager.default.fileExists(atPath: original.path))
+    }
+
+    @Test func backUpCopiesDirectoryRecursively() throws {
+        let tmp = TempDir()
+        let dir = tmp.url.appendingPathComponent("cachedir", isDirectory: true)
+        let nested = dir.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data("deep".utf8).write(to: nested.appendingPathComponent("deep.txt"))
+        let store = BackupStore(runID: "run-1", dataDirectory: tmp.url)
+
+        let mapping = try store.backUp(fileAt: dir)
+
+        let backedLeaf = store.backupRoot
+            .appendingPathComponent(mapping.backupRelativePath)
+            .appendingPathComponent("sub/deep.txt")
+        let restored = try Data(contentsOf: backedLeaf)
+        #expect(restored == Data("deep".utf8))
+    }
 }
