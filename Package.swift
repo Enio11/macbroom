@@ -48,7 +48,8 @@ let package = Package(
     targets: [
         .target(
             name: "MacBroomKit",
-            dependencies: [.product(name: "Yams", package: "Yams")]
+            dependencies: [.product(name: "Yams", package: "Yams")],
+            resources: [.copy("Resources/actions")]
         ),
         .executableTarget(
             name: "macbroom",

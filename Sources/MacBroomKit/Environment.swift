@@ -10,12 +10,24 @@ public enum Environment {
         )
     }
 
-    /// Locates the bundled `actions/` catalog directory.
-    /// Looks next to the executable, then falls back to the current directory.
+    /// Locates the catalog directory. Prefers an `actions/` directory in the
+    /// current working directory (so users/devs can override with their own
+    /// catalog), and otherwise falls back to the catalog bundled with the
+    /// binary as a resource — so `macbroom` works when installed and run from
+    /// any directory (e.g. via Homebrew), not only from the source tree.
     public static func defaultCatalogURL() -> URL {
-        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let cwdCatalog = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("actions", isDirectory: true)
-        return cwd
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: cwdCatalog.path, isDirectory: &isDir), isDir.boolValue {
+            return cwdCatalog
+        }
+        if let bundled = Bundle.module.url(forResource: "actions", withExtension: nil) {
+            return bundled
+        }
+        // Last resort: return the cwd path (may not exist) so callers get a
+        // clear "catalog not found" error rather than a silent empty list.
+        return cwdCatalog
     }
 
     /// Detects the preferred language from the system, defaulting to English.
