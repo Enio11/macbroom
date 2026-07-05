@@ -7,3 +7,6 @@ DerivedData/
 
 ## macbroom runtime data (never commit user backups/journal)
 .macbroom/
+
+## SDD scratch (progress ledger)
+.superpowers/
