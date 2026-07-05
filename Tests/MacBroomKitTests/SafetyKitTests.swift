@@ -165,4 +165,43 @@ struct SafetyKitTests {
         let restored = try Data(contentsOf: victim)
         #expect(restored == original)
     }
+
+    private struct PartialThenFailAction: Action {
+        let id = "partial-fail"
+        var risk: RiskLevel { .standard }
+        var reversible: Bool { true }
+        func preview(_ ctx: Context) throws -> PreviewResult {
+            PreviewResult(actionID: id, affectedPaths: [], estimatedBytes: 0, reversible: true)
+        }
+        func apply(_ ctx: Context, backup: BackupStore) throws -> ActionOutcome {
+            struct Boom: Error {}
+            // Back up + delete one real file, then fail — simulating a mid-loop throw.
+            let victim = ctx.homeDirectory
+                .appendingPathComponent("Library/Caches/partial.tmp")
+            let mapping = try backup.backUp(fileAt: victim)
+            try FileManager.default.removeItem(at: victim)
+            throw ActionExecutionError.partial(actionID: id, completed: [mapping], underlying: Boom())
+        }
+    }
+
+    @Test func partialActionFailureStillJournalsAndUndoRestores() throws {
+        let tmp = TempDir()
+        let fm = FileManager.default
+        let caches = tmp.url.appendingPathComponent("Library/Caches", isDirectory: true)
+        try fm.createDirectory(at: caches, withIntermediateDirectories: true)
+        let victim = caches.appendingPathComponent("partial.tmp")
+        try Data("half-done".utf8).write(to: victim)
+        let ctx = Context(homeDirectory: tmp.url, dataDirectory: tmp.url, language: .en)
+        let k = kit(ctx)
+
+        #expect(throws: (any Error).self) {
+            _ = try k.apply([PartialThenFailAction()], runID: "run-1", timestamp: "2026-07-03T10:00:00Z")
+        }
+        #expect(!fm.fileExists(atPath: victim.path))
+
+        // The partial progress was journaled, so undo can recover the deleted file.
+        try k.undo(runID: "run-1")
+        let restored = try Data(contentsOf: victim)
+        #expect(restored == Data("half-done".utf8))
+    }
 }

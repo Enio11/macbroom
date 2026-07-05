@@ -12,11 +12,18 @@ public final class BackupStore {
     private let fm = FileManager.default
     private var index = 0
 
-    public init(runID: String, dataDirectory: URL) {
-        self.runID = runID
-        self.backupRoot = dataDirectory
+    /// The on-disk root for a run's backups. Single source of truth for the
+    /// `<dataDirectory>/backups/<runID>` layout, shared with the reverter so
+    /// backup and restore can never drift apart.
+    public static func rootURL(dataDirectory: URL, runID: String) -> URL {
+        dataDirectory
             .appendingPathComponent("backups", isDirectory: true)
             .appendingPathComponent(runID, isDirectory: true)
+    }
+
+    public init(runID: String, dataDirectory: URL) {
+        self.runID = runID
+        self.backupRoot = BackupStore.rootURL(dataDirectory: dataDirectory, runID: runID)
     }
 
     /// Copies the item at `originalPath` (file or directory, recursively) into

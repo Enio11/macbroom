@@ -32,9 +32,17 @@ public final class SafetyKit {
                 ))
             }
         } catch {
-            // An action failed mid-run. Actions that already completed have
-            // deleted files and written backups; persist their entries so the
-            // partial run is still undoable, then surface the original error.
+            // An action failed mid-run. Actions that already completed are
+            // already in `entries`. If the FAILING action made partial progress
+            // (deleted+backed-up some files before throwing), journal those too
+            // so nothing deleted is left unrecoverable. Then surface the error.
+            if case let ActionExecutionError.partial(actionID, completed, _) = error, !completed.isEmpty {
+                entries.append(JournalEntry(
+                    actionID: actionID,
+                    summary: "Partially applied \(completed.count) item(s) before failing",
+                    revert: .restoreFromBackup(backupID: runID, files: completed)
+                ))
+            }
             let partial = JournalRun(runID: runID, timestamp: timestamp, entries: entries)
             try? journal.write(partial)
             throw error
@@ -66,9 +74,7 @@ public final class SafetyKit {
         case .irreversible:
             return
         case let .restoreFromBackup(backupID, files):
-            let backupRoot = ctx.dataDirectory
-                .appendingPathComponent("backups", isDirectory: true)
-                .appendingPathComponent(backupID, isDirectory: true)
+            let backupRoot = BackupStore.rootURL(dataDirectory: ctx.dataDirectory, runID: backupID)
             for file in files {
                 let source = backupRoot.appendingPathComponent(file.backupRelativePath)
                 let destination = URL(fileURLWithPath: file.originalPath)

@@ -35,10 +35,16 @@ public struct DeletePathsAction: Action {
         let fm = FileManager.default
         let paths = resolvedPaths(ctx)
         var mappings: [RestoreMapping] = []
-        for path in paths {
-            let mapping = try backup.backUp(fileAt: path)
-            try fm.removeItem(at: path)
-            mappings.append(mapping)
+        do {
+            for path in paths {
+                let mapping = try backup.backUp(fileAt: path)
+                try fm.removeItem(at: path)
+                mappings.append(mapping)
+            }
+        } catch {
+            // Preserve undo-ability of everything already deleted: surface the
+            // completed mappings so the orchestrator can journal them.
+            throw ActionExecutionError.partial(actionID: id, completed: mappings, underlying: error)
         }
         return ActionOutcome(
             actionID: id,
